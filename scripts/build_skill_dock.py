@@ -60,7 +60,7 @@ def build_svg(mode: str) -> str:
         "grid_op_min": "0.45" if dark else "0.55",
         "grid_op_maj": "0.75" if dark else "0.85",
     }
-    accent = "#026544"
+    accent = "#244683"
     uid = f"wdock-blueprint-cad-{mode}"
 
     W, H = 846, 138

@@ -118,7 +118,7 @@ def build_svg(stats: dict[str, int], mode: str) -> str:
         "grid_op_min": "0.45" if dark else "0.55",
         "grid_op_maj": "0.75" if dark else "0.85",
     }
-    accent = "#026544"
+    accent = "#244683"
     uid = f"wradar-blueprint-cad-{mode}-activity"
 
     cx, cy, R = 98.0, 95.0, 40.0
