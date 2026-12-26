@@ -15,10 +15,10 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 # Reference targets used to convert raw counts into 0-100% radar/bar scale.
 AXES_SPEC = [
-    ("COMMITS", "commits", 500, -90),
-    ("PRs", "prs", 30, 0),
-    ("REVIEWS", "reviews", 20, 90),
-    ("STARS", "stars", 25, 180),
+    ("COMMITS", "commits", 400, -90),
+    ("PRs", "prs", 25, 0),
+    ("REVIEWS", "reviews", 10, 90),
+    ("STARS", "stars", 15, 180),
 ]
 
 
@@ -64,14 +64,19 @@ def fetch_stats() -> dict[str, int]:
         user = res["data"]["user"]
         cc = user["contributionsCollection"]
         stars = sum(n["stargazerCount"] for n in user["repositories"]["nodes"])
+        year_total = cc["contributionCalendar"]["totalContributions"]
+        # Use public search for total PRs & reviews so the default repo-scoped
+        # GITHUB_TOKEN still reports activity across all public repositories.
+        prs_search = _request_json(f"https://api.github.com/search/issues?q=author:{USERNAME}+type:pr&per_page=1")
+        rev_search = _request_json(f"https://api.github.com/search/issues?q=reviewed-by:{USERNAME}+type:pr&per_page=1")
         return {
-            "commits": cc["totalCommitContributions"],
-            "prs": cc["totalPullRequestContributions"],
-            "reviews": cc["totalPullRequestReviewContributions"],
+            "commits": year_total,
+            "prs": max(cc["totalPullRequestContributions"], prs_search.get("total_count", 0)),
+            "reviews": max(cc["totalPullRequestReviewContributions"], rev_search.get("total_count", 0)),
             "contrib": user["repositoriesContributedTo"]["totalCount"],
             "stars": stars,
             "repos": user["repositories"]["totalCount"],
-            "year_total": cc["contributionCalendar"]["totalContributions"],
+            "year_total": year_total,
         }
 
     # Unauthenticated REST fallback for local runs (uses public endpoints only).
