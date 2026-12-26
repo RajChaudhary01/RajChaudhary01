@@ -13,12 +13,11 @@ USERNAME = os.environ.get("GH_USERNAME", "rajchaudhary01")
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
 OUT_DIR = Path(__file__).resolve().parent.parent / "assets"
 
-# Reference targets used to convert raw counts into 0-100% radar/bar scale.
+# 3-way activity breakdown (share of total contributions, sums to 100%).
 AXES_SPEC = [
-    ("COMMITS", "commits", 400, -90),
-    ("PRs", "prs", 25, 0),
-    ("REVIEWS", "reviews", 10, 90),
-    ("STARS", "stars", 15, 180),
+    ("COMMITS", "commits", -90),
+    ("PRs", "prs", 30),
+    ("REVIEWS", "reviews", 150),
 ]
 
 
@@ -50,7 +49,14 @@ def fetch_stats() -> dict[str, int]:
               totalCommitContributions
               totalPullRequestContributions
               totalPullRequestReviewContributions
-              contributionCalendar { totalContributions }
+              contributionCalendar {
+                totalContributions
+                weeks {
+                  contributionDays {
+                    contributionCount
+                  }
+                }
+              }
             }
           }
         }
@@ -65,17 +71,23 @@ def fetch_stats() -> dict[str, int]:
         cc = user["contributionsCollection"]
         stars = sum(n["stargazerCount"] for n in user["repositories"]["nodes"])
         year_total = cc["contributionCalendar"]["totalContributions"]
+        active_days = sum(
+            1
+            for week in cc["contributionCalendar"]["weeks"]
+            for day in week["contributionDays"]
+            if day.get("contributionCount", 0) > 0
+        )
         # Use public search for total PRs & reviews so the default repo-scoped
         # GITHUB_TOKEN still reports activity across all public repositories.
         prs_search = _request_json(f"https://api.github.com/search/issues?q=author:{USERNAME}+type:pr&per_page=1")
         rev_search = _request_json(f"https://api.github.com/search/issues?q=reviewed-by:{USERNAME}+type:pr&per_page=1")
+        prs = max(cc["totalPullRequestContributions"], prs_search.get("total_count", 0))
+        reviews = max(cc["totalPullRequestReviewContributions"], rev_search.get("total_count", 0))
         return {
-            "commits": year_total,
-            "prs": max(cc["totalPullRequestContributions"], prs_search.get("total_count", 0)),
-            "reviews": max(cc["totalPullRequestReviewContributions"], rev_search.get("total_count", 0)),
-            "contrib": user["repositoriesContributedTo"]["totalCount"],
-            "stars": stars,
-            "repos": user["repositories"]["totalCount"],
+            "commits": max(0, year_total - prs - reviews),
+            "prs": prs,
+            "reviews": reviews,
+            "active_days": active_days,
             "year_total": year_total,
         }
 
@@ -88,15 +100,14 @@ def fetch_stats() -> dict[str, int]:
     stars = sum(r.get("stargazers_count", 0) for r in repos if not r.get("fork"))
     own_repos = sum(1 for r in repos if not r.get("fork"))
     year_total = sum(contrib_data.get("total", {}).values())
+    active_days = sum(1 for d in contrib_data.get("contributions", []) if d.get("count", 0) > 0)
     total_prs = prs_search.get("total_count", 0)
 
     return {
-        "commits": year_total,
+        "commits": max(0, year_total - total_prs),
         "prs": total_prs,
         "reviews": 0,
-        "contrib": max(own_repos, 0),
-        "stars": stars,
-        "repos": user.get("public_repos", own_repos),
+        "active_days": active_days,
         "year_total": year_total,
     }
 
@@ -121,18 +132,19 @@ def build_svg(stats: dict[str, int], mode: str) -> str:
     accent = "#244683"
     uid = f"wradar-blueprint-cad-{mode}-activity"
 
-    cx, cy, R = 98.0, 95.0, 40.0
+    cx, cy, R = 98.0, 99.0, 42.0
     items = []
     poly_pts = []
     dots = []
 
-    dot_colors = [accent, palette["c_alt"], accent, palette["c_alt"], accent, palette["c_alt"]]
-    bar_colors = [accent, palette["c_alt"], palette["c_teal"], palette["c_amber"], accent, palette["c_alt"]]
+    dot_colors = [accent, palette["c_alt"], palette["c_teal"]]
+    bar_colors = [accent, palette["c_alt"], palette["c_teal"]]
 
-    for idx, (label, key, target, deg) in enumerate(AXES_SPEC):
+    total_mix = sum(max(0, int(stats.get(key, 0))) for _, key, _ in AXES_SPEC)
+    for idx, (label, key, deg) in enumerate(AXES_SPEC):
         val = max(0, int(stats.get(key, 0)))
-        pct = min(100, round((val / target) * 100)) if target > 0 else 0
-        # Keep a tiny minimum vertex radius so the polygon always stays legible.
+        pct = round((val / total_mix) * 100) if total_mix > 0 else 0
+        # Keep a tiny minimum vertex radius so the triangle stays legible.
         frac = max(0.08, pct / 100.0)
         rad = math.radians(deg)
         x = round(cx + R * frac * math.cos(rad), 1)
@@ -144,25 +156,39 @@ def build_svg(stats: dict[str, int], mode: str) -> str:
         )
         items.append((label, val, pct, bar_colors[idx]))
 
-    # Horizontal bar grid (2 rows x 2 cols)
+    # Horizontal bar list (3 full-width bars matching the 3-way breakdown)
     bar_coords = [
-        (186, 82, 283, 86),
-        (297, 82, 394, 86),
-        (186, 114, 283, 118),
-        (297, 114, 394, 118),
+        (186, 80, 394, 84),
+        (186, 106, 394, 110),
+        (186, 132, 394, 136),
     ]
+    bar_track_w = 208
     bars_svg = []
     for (label, val, pct, color), (lx, ly, vx, by) in zip(items, bar_coords):
-        fill_w = max(0, round(97 * pct / 100))
+        fill_w = max(0, round(bar_track_w * pct / 100))
         bars_svg.append(
             f'  <text x="{lx}" y="{ly}" font-family=\'"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace\' font-size="8.6" font-weight="700" fill="{palette["text"]}">{label}</text>\n'
             f'  <text x="{vx}" y="{ly}" text-anchor="end" font-family=\'"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace\' font-size="8.4" fill="{palette["muted"]}">{pct}%</text>\n'
-            f'  <rect x="{lx}" y="{by}" width="97" height="5" fill="{palette["track"]}" shape-rendering="crispEdges"/>\n'
+            f'  <rect x="{lx}" y="{by}" width="{bar_track_w}" height="5" fill="{palette["track"]}" shape-rendering="crispEdges"/>\n'
             f'  <rect x="{lx}" y="{by}" width="{fill_w}" height="5" fill="{color}" shape-rendering="crispEdges"/>'
         )
 
     year_total = stats.get("year_total", 0)
     poly_str = " ".join(poly_pts)
+
+    def _tri(scale: float) -> str:
+        pts_t = []
+        for _, _, deg in AXES_SPEC:
+            rad = math.radians(deg)
+            pts_t.append(f"{cx + R * scale * math.cos(rad):.1f},{cy + R * scale * math.sin(rad):.1f}")
+        return " ".join(pts_t)
+
+    tri_inner = _tri(0.35)
+    tri_mid = _tri(0.68)
+    tri_outer = _tri(1.0)
+    v_top = (round(cx, 1), round(cy - R, 1))
+    v_br = (round(cx + R * math.cos(math.radians(30)), 1), round(cy + R * math.sin(math.radians(30)), 1))
+    v_bl = (round(cx + R * math.cos(math.radians(150)), 1), round(cy + R * math.sin(math.radians(150)), 1))
 
     return f'''<svg xmlns="http://www.w3.org/2000/svg" width="418" height="160" viewBox="0 0 418 160" role="img" aria-label="GitHub Activity Radar">
   <title>GitHub Activity Radar — {USERNAME}</title>
@@ -195,24 +221,22 @@ def build_svg(stats: dict[str, int], mode: str) -> str:
   <text x="394" y="24" text-anchor="end" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="9.5" letter-spacing="0.5" fill="{palette["muted"]}">LIVE METRICS</text>
   <line x1="16" y1="35.5" x2="402" y2="35.5" stroke="{palette["grid"]}" stroke-dasharray="3 3" stroke-width="0.9"/>
 
-  <polygon points="98.0,81.0 112.0,95.0 98.0,109.0 84.0,95.0" fill="none" stroke="{palette["grid"]}" stroke-width="0.7" stroke-dasharray="2 2"/>
-  <polygon points="98.0,68.0 125.0,95.0 98.0,122.0 71.0,95.0" fill="none" stroke="{palette["grid"]}" stroke-width="0.7" stroke-dasharray="2 2"/>
-  <polygon points="98.0,55.0 138.0,95.0 98.0,135.0 58.0,95.0" fill="none" stroke="{palette["grid"]}" stroke-width="1.1"/>
-  <line x1="98.0" y1="95.0" x2="98.0" y2="55.0" stroke="{palette["grid"]}" stroke-width="0.7"/>
-  <line x1="98.0" y1="95.0" x2="138.0" y2="95.0" stroke="{palette["grid"]}" stroke-width="0.7"/>
-  <line x1="98.0" y1="95.0" x2="98.0" y2="135.0" stroke="{palette["grid"]}" stroke-width="0.7"/>
-  <line x1="98.0" y1="95.0" x2="58.0" y2="95.0" stroke="{palette["grid"]}" stroke-width="0.7"/>
+  <polygon points="{tri_inner}" fill="none" stroke="{palette["grid"]}" stroke-width="0.7" stroke-dasharray="2 2"/>
+  <polygon points="{tri_mid}" fill="none" stroke="{palette["grid"]}" stroke-width="0.7" stroke-dasharray="2 2"/>
+  <polygon points="{tri_outer}" fill="none" stroke="{palette["grid"]}" stroke-width="1.1"/>
+  <line x1="{cx}" y1="{cy}" x2="{v_top[0]}" y2="{v_top[1]}" stroke="{palette["grid"]}" stroke-width="0.7"/>
+  <line x1="{cx}" y1="{cy}" x2="{v_br[0]}" y2="{v_br[1]}" stroke="{palette["grid"]}" stroke-width="0.7"/>
+  <line x1="{cx}" y1="{cy}" x2="{v_bl[0]}" y2="{v_bl[1]}" stroke="{palette["grid"]}" stroke-width="0.7"/>
 
   <polygon class="rpoly-{uid}" points="{poly_str}" fill="{accent}" fill-opacity="0.26" stroke="{accent}" stroke-width="1.6"/>
 {chr(10).join(dots)}
 
-  <text x="98.0" y="46.0" text-anchor="middle" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">COMMITS</text>
-  <text x="144.0" y="98.0" text-anchor="start" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">PRs</text>
-  <text x="98.0" y="149.0" text-anchor="middle" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">REVIEWS</text>
-  <text x="52.0" y="98.0" text-anchor="end" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">STARS</text>
+  <text x="{cx}" y="{v_top[1] - 8:.1f}" text-anchor="middle" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">COMMITS</text>
+  <text x="{v_br[0] + 6:.1f}" y="{v_br[1] + 10:.1f}" text-anchor="middle" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">PRs</text>
+  <text x="{v_bl[0] - 6:.1f}" y="{v_bl[1] + 10:.1f}" text-anchor="middle" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.0" font-weight="700" fill="{palette["label"]}">REVIEWS</text>
 
   <text x="186" y="58" font-family='"Inter Tight", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", Arial, sans-serif' font-size="14" font-weight="800" fill="{palette["text"]}">{year_total} / YR</text>
-  <text x="398" y="57" text-anchor="end" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.6" font-weight="700" fill="{accent}">ACTIVITY MATRIX</text>
+  <text x="398" y="57" text-anchor="end" font-family='"JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace' font-size="8.6" font-weight="700" fill="{accent}">ACTIVITY MIX</text>
   <line x1="186" y1="63" x2="398" y2="63" stroke="{palette["grid"]}" stroke-width="0.8"/>
 
 {chr(10).join(bars_svg)}
