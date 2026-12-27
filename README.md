@@ -38,8 +38,8 @@
     <a href="https://github.com/obss/sahi/pulls?q=author%3Arajchaudhary01">
       <img src="./assets/pr-sahi-light.svg" alt="obss/sahi #1550 #1636" width="24%">
     </a>
-    <a href="https://github.com/ultralytics/ultralytics/pull/27742">
-      <img src="./assets/pr-ultralytics-light.svg" alt="ultralytics #27742" width="24%">
+    <a href="https://github.com/ultralytics/ultralytics/pulls?q=author%3Arajchaudhary01">
+      <img src="./assets/pr-ultralytics-light.svg" alt="ultralytics PRs" width="24%">
     </a>
     <a href="https://github.com/roboflow/supervision/pull/3473">
       <img src="./assets/pr-supervision-light.svg" alt="supervision #3473" width="24%">

@@ -1,4 +1,4 @@
-name: Update Activity Radar
+name: Update Activity Radar & PR Cards
 
 on:
   schedule:
@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - "scripts/update_radar.py"
+      - "scripts/build_pr_cards.py"
       - ".github/workflows/update-radar.yml"
 
 permissions:
@@ -25,20 +26,22 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Generate dark & light radar SVGs
+      - name: Generate radar & PR SVGs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_USERNAME: ${{ github.repository_owner }}
-        run: python3 scripts/update_radar.py
+        run: |
+          python3 scripts/update_radar.py
+          python3 scripts/build_pr_cards.py
 
       - name: Commit updated SVGs
         run: |
-          if git diff --quiet assets/radar-dark.svg assets/radar-light.svg; then
-            echo "No radar changes."
+          if git diff --quiet assets/radar-dark.svg assets/radar-light.svg assets/pr-*.svg; then
+            echo "No SVG changes."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add assets/radar-dark.svg assets/radar-light.svg
-          git commit -m "chore: update Blueprint CAD activity radar"
+          git add assets/radar-dark.svg assets/radar-light.svg assets/pr-*.svg
+          git commit -m "chore: update Blueprint CAD radar & PR cards"
           git push
